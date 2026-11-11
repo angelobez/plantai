@@ -137,9 +137,13 @@ stage "Tools, AWS account and GitHub"
 say "Checking the tools and which accounts you are signed in to."
 printf '\n'
 require_tools aws gh node npm openssl curl
-if [[ ! -x "$API_DIR/node_modules/.bin/cdk" ]]; then
-  warn "the API dependencies are missing. Run: npm ci --prefix api"
-  exit 1
+# The deploy packages the API from api/node_modules: missing or older than the
+# lockfile (a merge added a package) means a build that can't find a module.
+if [[ ! -x "$API_DIR/node_modules/.bin/cdk" ||
+  "$API_DIR/package-lock.json" -nt "$API_DIR/node_modules/.package-lock.json" ]]; then
+  step "The API dependencies are missing or older than api/package-lock.json: running npm ci in api/."
+  (cd "$API_DIR" && npm ci --silent)
+  printf '  %s✓ installed%s\n' "$GREEN" "$RESET"
 fi
 require_aws_identity
 [[ "$CALLER" == *":root" ]] && warn "you are the account's root user; prefer a user/SSO with AdministratorAccess."
