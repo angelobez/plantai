@@ -166,44 +166,40 @@ note "alerted:false is expected while the month is below 80 CU-hours."
 printf '\n'
 pause "Press Enter to continue"
 
+# resend_records_ok: the DKIM TXT is published and send.$ZONE has the sending
+# records Resend gives: a CNAME (current format) or an MX and an SPF TXT (older).
+resend_records_ok() {
+  [[ "$(dns_records "resend._domainkey.$ZONE" TXT)" == *p=* ]] || return 1
+  [[ -n "$(dns_cname "send.$ZONE")" ]] && return 0
+  [[ -n "$(dns_records "send.$ZONE" MX)" && "$(dns_records "send.$ZONE" TXT)" == *v=spf1* ]]
+}
+
 # ── 4. Resend domain ─────────────────────────────────────────────────────
 stage "Resend: domain $ZONE (records on the send. subdomain)"
 say "To leave test mode, Resend needs the domain verified: DKIM on"
-say "resend._domainkey and SPF/return path (MX and TXT) on the send. subdomain, in Registro.br's DNS."
+say "resend._domainkey and SPF/return path on the send. subdomain, in Registro.br's DNS."
 printf '\n'
-DKIM=$(dns_records "resend._domainkey.$ZONE" TXT)
-SEND_MX=$(dns_records "send.$ZONE" MX)
-SEND_TXT=$(dns_records "send.$ZONE" TXT)
-if [[ "$DKIM" == *p=* && -n "$SEND_MX" && "$SEND_TXT" == *v=spf1* ]]; then
-  printf '  %s✓ already in DNS%s DKIM, MX and SPF of send.%s\n' "$GREEN" "$RESET" "$ZONE"
+if resend_records_ok; then
+  printf '  %s✓ already in DNS%s DKIM and send.%s\n' "$GREEN" "$RESET" "$ZONE"
 else
   open_url "https://resend.com/domains"
   step "Resend → Domains → Add Domain → name $ZONE, region North Virginia (us-east-1) → Add."
-  note "  (if the domain is already there, just open it.) Resend shows 3 records, all with"
-  note "  names relative to $ZONE: a TXT resend._domainkey, an MX send and a TXT send."
+  note "  (if the domain is already there, just open it.) Resend shows the records, all with"
+  note "  names relative to $ZONE: a TXT resend._domainkey and, for sending, either two"
+  note "  CNAMEs (send and rsend) or, on older domains, an MX send and a TXT send."
   pause "Press Enter when you see the records"
   open_url "https://registro.br/painel/"
-  step "Registro.br panel → domain $ZONE → DNS → 'Editar zona' → one 'Nova entrada' for each:"
-  printf '\n    %sTXT%s  Nome resend._domainkey   Dados: the p=... value Resend shows\n' "$BOLD" "$RESET"
-  printf '    %sMX%s   Nome send                Dados: feedback-smtp.<region>.amazonses.com, priority 10\n' "$BOLD" "$RESET"
-  printf '    %sTXT%s  Nome send                Dados: v=spf1 include:amazonses.com ~all\n\n' "$BOLD" "$RESET"
-  note "  Copy the values from Resend (they win over the ones above), without quotes → 'Salvar'."
+  step "Registro.br panel → domain $ZONE → DNS → 'Configurar endereçamento' → one 'Nova entrada' for each"
+  note "  record Resend shows (Tipo, Nome and Dados as there; Nome without .$ZONE)."
+  note "  Copy each value with Resend's copy button (the page hides its middle), without quotes."
   note "  Do not touch the certificate's validation CNAME nor the one of $API_DOMAIN."
   pause "Press Enter once they are saved"
-  while true; do
-    DKIM=$(dns_records "resend._domainkey.$ZONE" TXT)
-    SEND_MX=$(dns_records "send.$ZONE" MX)
-    SEND_TXT=$(dns_records "send.$ZONE" TXT)
-    [[ "$DKIM" == *p=* && -n "$SEND_MX" && "$SEND_TXT" == *v=spf1* ]] && break
-    printf '\r  %sDNS: DKIM %s · MX %s · SPF %s (every 30 s)%s   ' "$DIM" \
-      "$([[ "$DKIM" == *p=* ]] && echo ok || echo not-yet)" \
-      "$([[ -n "$SEND_MX" ]] && echo ok || echo not-yet)" \
-      "$([[ "$SEND_TXT" == *v=spf1* ]] && echo ok || echo not-yet)" "$RESET"
+  until resend_records_ok; do
+    printf '\r  %swaiting for DNS to publish DKIM and send.%s (every 30 s)...%s   ' "$DIM" "$ZONE" "$RESET"
     sleep 30
   done
-  printf '\r\033[K  %s✓ in DNS%s DKIM, MX and SPF of send.%s\n' "$GREEN" "$RESET" "$ZONE"
+  printf '\r\033[K  %s✓ in DNS%s DKIM and send.%s\n' "$GREEN" "$RESET" "$ZONE"
 fi
-note "  MX send.$ZONE: $(tr '\n' ' ' <<<"$SEND_MX")"
 printf '\n'
 open_url "https://resend.com/domains"
 step "In Resend, open $ZONE → Verify DNS Records (or wait: it checks by itself)."
